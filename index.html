@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#101114">
+<title>Play Along</title>
+<style>
+  :root{
+    --bg:#101114; --panel:#181a1f; --line:#262931; --text:#ecebe6; --dim:#8d919b;
+    --amber:#f2b84b; --green:#5fd38a; --blue:#6fb4ff;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
+    font:15px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
+  body{display:flex;flex-direction:column;height:100dvh;overflow:hidden;
+    padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left)}
+  button,select,input{font:inherit;color:inherit}
+  button{background:var(--panel);border:1px solid var(--line);border-radius:10px;min-height:42px;padding:0 14px;cursor:pointer}
+  button:active{transform:translateY(1px)}
+  button.primary{background:var(--amber);color:#1a1405;border-color:transparent;font-weight:600}
+  button.primary.on{background:var(--green)}
+  header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 10px}
+  #songBtn{flex:1 1 160px;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+  .ctrls{display:flex;gap:6px}
+  .ctrls button{min-width:44px;padding:0 10px}
+  #status{display:flex;justify-content:space-between;align-items:baseline;gap:10px;padding:0 14px 6px}
+  #next{font-size:22px;font-weight:650;letter-spacing:.01em}
+  #next small{font-size:13px;color:var(--dim);font-weight:500;margin-right:6px}
+  #count{color:var(--dim);font-variant-numeric:tabular-nums;white-space:nowrap}
+  #stage{position:relative;flex:1;min-height:0}
+  #cv{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+  #msg{position:absolute;left:50%;top:38%;transform:translate(-50%,-50%);text-align:center;
+    color:var(--dim);max-width:min(420px,86%);pointer-events:none;font-size:15px}
+  #msg b{display:block;color:var(--text);font-size:24px;margin-bottom:6px}
+  dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:16px;
+    width:min(520px,94vw);max-height:88dvh;padding:18px}
+  dialog::backdrop{background:#0009}
+  dialog h2{margin:0 0 12px;font-size:19px}
+  dialog h3{margin:18px 0 8px;font-size:14px;color:var(--dim);font-weight:600;text-transform:uppercase;letter-spacing:.06em}
+  .row{display:flex;gap:8px;align-items:center;margin:6px 0}
+  .song{display:flex;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid var(--line)}
+  .song span{flex:1;cursor:pointer}
+  .song .del{min-height:34px;padding:0 10px;color:var(--dim)}
+  .song.cur span{color:var(--amber);font-weight:600}
+  label.chk{display:flex;gap:10px;align-items:center;padding:6px 0}
+  input[type=checkbox]{width:20px;height:20px;accent-color:var(--amber)}
+  input[type=range]{flex:1;accent-color:var(--amber)}
+  input[type=text]{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px;flex:1}
+  .note{color:var(--dim);font-size:13px}
+  .file{display:block;text-align:center;line-height:42px;background:var(--amber);color:#1a1405;font-weight:600;border-radius:10px;cursor:pointer}
+  .file input{display:none}
+  #tracks{margin-top:10px}
+  .end{display:flex;justify-content:flex-end;margin-top:16px;gap:8px}
+</style>
+</head>
+<body>
+<header>
+  <button id="songBtn">Song</button>
+  <div class="ctrls">
+    <button id="restartBtn" title="Start over" aria-label="Start over">↺</button>
+    <button id="backBtn" title="Step back" aria-label="Step back">◀</button>
+    <button id="skipBtn" title="Skip step" aria-label="Skip step">▶</button>
+    <button id="hearBtn" title="Hear the next keys" aria-label="Hear the next keys">♪</button>
+    <button id="setBtn" title="Settings" aria-label="Settings">⚙</button>
+  </div>
+  <button id="micBtn" class="primary">Start listening</button>
+</header>
+<div id="status"><div id="next"></div><div id="count"></div></div>
+<main id="stage">
+  <canvas id="cv"></canvas>
+  <div id="msg"></div>
+</main>
+
+<dialog id="songDlg">
+  <h2>Songs</h2>
+  <div id="songList"></div>
+  <h3>Add a song</h3>
+  <label class="file">Open a MIDI file (.mid)<input id="midiIn" type="file" accept=".mid,.midi,audio/midi,audio/x-midi"></label>
+  <p class="note">Download a free MIDI of the song (for example from musescore.com or bitmidi.com), then open it here. It stays on this phone.</p>
+  <div id="tracks"></div>
+  <div class="end"><button id="songClose">Close</button></div>
+</dialog>
+
+<dialog id="setDlg">
+  <h2>Settings</h2>
+  <div class="row"><span style="width:110px">Sensitivity</span><input id="sens" type="range" min="0" max="100"></div>
+  <p class="note">Raise it if your notes aren't picked up. Lower it if the page moves on by itself.</p>
+  <label class="chk"><input id="showHeard" type="checkbox"> Show what the phone hears (blue dots)</label>
+  <label class="chk"><input id="tapSound" type="checkbox"> Play a sound when I tap the screen keys</label>
+  <div class="end"><button id="setClose">Done</button></div>
+</dialog>
+
+<script>
+"use strict";
+/* ---------- notes ---------- */
+const NAMES=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+const isBlack=n=>[1,3,6,8,10].includes(((n%12)+12)%12);
+const hz=n=>440*Math.pow(2,(n-69)/12);
+const nameOf=n=>NAMES[n%12]+(Math.floor(n/12)-1);
+function parseNote(t){
+  const m=/^([A-Ga-g])([#b]?)(-?\d)$/.exec(t); if(!m) throw new Error('Bad note "'+t+'"');
+  let n=NAMES.indexOf(m[1].toUpperCase()); if(m[2]==='#')n++; if(m[2]==='b')n--;
+  return n+(+m[3]+1)*12;
+}
+// "C4 E4:2 C4+E4+G4:2" → steps (used only for the built-in practice pieces)
+function parseText(s){
+  return s.split(/\s+/).filter(t=>t&&t!=='|').map(t=>{
+    const [notes,beats]=t.split(':');
+    return {notes:[...new Set(notes.split('+').map(parseNote))].sort((a,b)=>a-b),beats:beats?+beats:1};
+  });
+}
+
+/* ---------- MIDI file reader ---------- */
+function readMidi(buf){
+  const d=new DataView(buf); let p=0;
+  const str=n=>{let s='';for(let i=0;i<n;i++)s+=String.fromCharCode(d.getUint8(p+i));p+=n;return s};
+  const u32=()=>{const v=d.getUint32(p);p+=4;return v}, u16=()=>{const v=d.getUint16(p);p+=2;return v};
+  const vlq=()=>{let v=0,b;do{b=d.getUint8(p++);v=(v<<7)|(b&127)}while(b&128);return v};
+  if(str(4)!=='MThd') throw new Error('This is not a MIDI file.');
+  const hl=u32(); u16(); const ntr=u16(); const div=u16(); p=8+hl;
+  const ppq=(div&0x8000)?480:div;
+  const tracks=[];
+  for(let t=0;t<ntr&&p+8<=d.byteLength;t++){
+    const id=str(4), len=u32(), end=Math.min(p+len,d.byteLength);
+    if(id!=='MTrk'){p=end;continue}
+    let tick=0,status=0,name='',notes=[],open={};
+    while(p<end){
+      tick+=vlq();
+      let st=d.getUint8(p);
+      if(st&128)p++; else st=status;
+      if(st===0xFF){
+        const type=d.getUint8(p++), l=vlq();
+        if((type===3||type===4)&&!name){for(let i=0;i<l;i++)name+=String.fromCharCode(d.getUint8(p+i))}
+        p+=l; continue;
+      }
+      if(st===0xF0||st===0xF7){p+=vlq();continue}
+      status=st;
+      const type=st&0xF0, ch=st&15, a=d.getUint8(p++), b=(type===0xC0||type===0xD0)?0:d.getUint8(p++);
+      const k=ch*128+a;
+      if(type===0x90&&b>0){notes.push({tick,note:a,ch,end:null});(open[k]||(open[k]=[])).push(notes.length-1)}
+      else if(type===0x80||(type===0x90&&b===0)){const q=open[k];if(q&&q.length)notes[q.shift()].end=tick}
+    }
+    p=end;
+    notes=notes.filter(n=>n.ch!==9); // channel 10 = drums
+    if(notes.length)tracks.push({name:name.trim()||('Part '+(tracks.length+1)),notes});
+  }
+  if(!tracks.length) throw new Error('No piano notes found in this file.');
+  return {ppq,tracks};
+}
+function buildSteps(midi,picked,topOnly){
+  const all=[];picked.forEach(i=>all.push(...midi.tracks[i].notes));
+  all.sort((a,b)=>a.tick-b.tick);
+  const tol=midi.ppq/12, steps=[];
+  for(const n of all){
+    const last=steps[steps.length-1];
+    if(last&&n.tick-last.tick<=tol){if(!last.notes.includes(n.note))last.notes.push(n.note);last.end=Math.max(last.end,n.end||n.tick)}
+    else steps.push({tick:n.tick,notes:[n.note],end:n.end||n.tick+midi.ppq});
+  }
+  return steps.map((s,i)=>{
+    let notes=s.notes.sort((a,b)=>a-b); if(topOnly)notes=[notes[notes.length-1]];
+    const next=steps[i+1], beats=next?(next.tick-s.tick)/midi.ppq:Math.max(1,(s.end-s.tick)/midi.ppq);
+    return {notes,beats:Math.min(Math.max(beats,0.125),8)};
+  });
+}
+
+/* ---------- songs ---------- */
+const BUILTIN=[
+  {id:'b-ode',name:'Practice: Ode to Joy (Beethoven)',text:'E4 E4 F4 G4 G4 F4 E4 D4 C4 C4 D4 E4 E4:1.5 D4:0.5 D4:2 E4 E4 F4 G4 G4 F4 E4 D4 C4 C4 D4 E4 D4:1.5 C4:0.5 C4:2'},
+  {id:'b-twinkle',name:'Practice: Twinkle Twinkle',text:'C4 C4 G4 G4 A4 A4 G4:2 F4 F4 E4 E4 D4 D4 C4:2 G4 G4 F4 F4 E4 E4 D4:2 G4 G4 F4 F4 E4 E4 D4:2 C4 C4 G4 G4 A4 A4 G4:2 F4 F4 E4 E4 D4 D4 C4:2'},
+  {id:'b-chords',name:'Practice: simple chords',text:'C4+E4+G4:2 F4+A4+C5:2 G4+B4+D5:2 C4+E4+G4:2 A3+C4+E4:2 F3+A3+C4:2 G3+B3+D4:2 C4+E4+G4:4'},
+].map(s=>({id:s.id,name:s.name,builtin:true,steps:parseText(s.text)}));
+const load=(k,d)=>{try{const v=JSON.parse(localStorage.getItem(k));return v??d}catch{return d}};
+const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){alert('Could not save: '+e.message)}};
+let mySongs=load('pa.songs',[]);
+const allSongs=()=>[...mySongs,...BUILTIN];
+const settings=Object.assign({sens:55,showHeard:true,tapSound:true},load('pa.settings',{}));
+let song=null, step=0, done=new Set(), finished=false;
+function pickSong(id,startAt=0){
+  song=allSongs().find(s=>s.id===id)||BUILTIN[0];
+  step=Math.min(startAt,song.steps.length-1); done.clear(); finished=false;
+  viewPos=null; computeKeys(); persist(); refresh();
+}
+const persist=()=>save('pa.last',{id:song.id,step});
+
+/* ---------- canvas ---------- */
+const cv=document.getElementById('cv'), g=cv.getContext('2d');
+let W=0,H=0,kbH=0,rollH=0,keys={},lo=48,hi=84,vis=[],cum=[],viewPos=null,flash=0;
+function computeKeys(){
+  let mn=127,mx=0; for(const s of song.steps)for(const n of s.notes){mn=Math.min(mn,n);mx=Math.max(mx,n)}
+  if(mn>mx){mn=60;mx=72}
+  mn-=2; mx+=2;
+  while(mx-mn<24){mn--;mx++}
+  while(mn%12!==0)mn--; while(mx%12!==11)mx++;
+  lo=Math.max(21,mn); hi=Math.min(108,mx);
+  let whites=0; for(let n=lo;n<=hi;n++)if(!isBlack(n))whites++;
+  const kw=W/whites; keys={}; let wi=0;
+  for(let n=lo;n<=hi;n++){
+    if(!isBlack(n)){keys[n]={x:wi*kw,w:kw,black:false};wi++}
+    else keys[n]={x:wi*kw-kw*0.31,w:kw*0.62,black:true};
+  }
+  // tile heights: proportional to note length, with a floor so short notes stay readable
+  const ppb=Math.min(Math.max(rollH/6,46),150);
+  vis=song.steps.map(s=>Math.max(s.beats*ppb,30));
+  cum=[0]; for(let i=0;i<vis.length;i++)cum.push(cum[i]+vis[i]);
+}
+function resize(){
+  const r=cv.getBoundingClientRect(), dpr=Math.min(window.devicePixelRatio||1,3);
+  W=r.width;H=r.height; cv.width=Math.round(W*dpr); cv.height=Math.round(H*dpr);
+  g.setTransform(dpr,0,0,dpr,0,0);
+  kbH=Math.min(Math.max(H*0.26,90),210); rollH=H-kbH;
+  if(song)computeKeys();
+}
+function rr(x,y,w,h,r){r=Math.min(r,w/2,h/2);g.beginPath();g.roundRect?g.roundRect(x,y,w,h,r):g.rect(x,y,w,h)}
+function draw(){
+  g.clearRect(0,0,W,H);
+  if(!song)return;
+  // lanes for black keys
+  g.fillStyle='#0c0d10';
+  for(let n=lo;n<=hi;n++)if(keys[n].black)g.fillRect(keys[n].x,0,keys[n].w,rollH);
+  g.fillStyle='#1d2027';
+  for(let n=lo;n<=hi;n++)if(n%12===0)g.fillRect(keys[n].x,0,1,rollH);
+  // scroll toward the current step
+  const target=cum[step]; if(viewPos===null)viewPos=target;
+  viewPos+=(target-viewPos)*0.18; if(Math.abs(target-viewPos)<0.3)viewPos=target;
+  g.save(); g.beginPath(); g.rect(0,0,W,rollH); g.clip();
+  const base=rollH-6;
+  for(let i=Math.max(0,step-3);i<song.steps.length;i++){
+    const yb=base-(cum[i]-viewPos), yt=yb-vis[i]+4;
+    if(yb<0)break;
+    const cur=i===step&&!finished, past=i<step;
+    for(const n of song.steps[i].notes){
+      const k=keys[n]; if(!k)continue;
+      const inset=k.black?1:2;
+      g.fillStyle=past?'#2a2d35':cur?(done.has(n)?'#5fd38a':'#f2b84b'):(k.black?'#5b6273':'#7b8395');
+      g.globalAlpha=cur?1:past?0.5:Math.max(0.35,1-(i-step)*0.06);
+      rr(k.x+inset,yt,k.w-inset*2,yb-yt,6); g.fill();
+      if(cur&&k.w>=20){g.globalAlpha=1;g.fillStyle='#1a1405';g.font='600 '+Math.min(13,k.w*0.42)+'px system-ui';
+        g.textAlign='center';g.fillText(nameOf(n).replace(/-?\d+$/,''),k.x+k.w/2,yb-8)}
+    }
+  }
+  g.globalAlpha=1; g.restore();
+  // hit line
+  g.fillStyle=flash>0?`rgba(95,211,138,${flash})`:'#2b2f38'; g.fillRect(0,rollH-2,W,2);
+  flash=Math.max(0,flash-0.05);
+  // keyboard
+  const want=finished?[]:song.steps[step].notes, ky=rollH;
+  const heardSet=settings.showHeard?heard:new Set();
+  const paint=(n,k)=>{
+    if(want.includes(n))return done.has(n)?'#5fd38a':'#f2b84b';
+    if(pressed.has(n))return k.black?'#3b6ea8':'#a9cff7';
+    return k.black?'#1b1c20':'#ecebe6';
+  };
+  for(let n=lo;n<=hi;n++){const k=keys[n];if(k.black)continue;
+    g.fillStyle=paint(n,k); rr(k.x+1,ky+1,k.w-2,kbH-3,5); g.fill();
+    if(n%12===0&&k.w>=18){g.fillStyle=want.includes(n)?'#1a1405':'#8d919b';g.font='11px system-ui';g.textAlign='center';g.fillText(nameOf(n),k.x+k.w/2,ky+kbH-10)}
+    if(heardSet.has(n)){g.fillStyle='#6fb4ff';g.beginPath();g.arc(k.x+k.w/2,ky+kbH-28,Math.min(6,k.w/4),0,7);g.fill()}
+  }
+  for(let n=lo;n<=hi;n++){const k=keys[n];if(!k.black)continue;
+    g.fillStyle=paint(n,k); rr(k.x,ky,k.w,kbH*0.6,4); g.fill();
+    if(heardSet.has(n)){g.fillStyle='#6fb4ff';g.beginPath();g.arc(k.x+k.w/2,ky+kbH*0.6-12,Math.min(5,k.w/4),0,7);g.fill()}
+  }
+}
+function loop(){draw();requestAnimationFrame(loop)}
+
+/* ---------- text around the canvas ---------- */
+const $=id=>document.getElementById(id);
+function refresh(){
+  $('songBtn').textContent=song.name+'  ▾';
+  $('count').textContent=finished?'Done':`${step+1} / ${song.steps.length}`;
+  $('next').innerHTML=finished?'Nice, you finished it.':'<small>Play</small>'+song.steps[step].notes.map(nameOf).join(' + ');
+  const m=$('msg');
+  if(finished)m.innerHTML='<b>Song finished</b>Tap ↺ to play it again.';
+  else if(!listening)m.innerHTML='<b>Ready</b>Tap <i>Start listening</i>, then play the lit keys on your piano. The song waits for you.';
+  else m.innerHTML='';
+}
+function advance(){
+  if(finished)return;
+  done.clear(); flash=0.9;
+  if(step>=song.steps.length-1){finished=true}else step++;
+  holdOff(240); persist(); refresh();
+}
+function goto(i){step=Math.max(0,Math.min(i,song.steps.length-1));finished=false;done.clear();holdOff(200);persist();refresh()}
+function markPlayed(n){
+  if(finished)return;
+  const want=song.steps[step].notes; if(!want.includes(n))return;
+  if(!done.size)firstHit=performance.now();
+  done.add(n); if(want.every(x=>done.has(x)))advance();
+}
+
+/* ---------- listening ---------- */
+let actx=null, analyser=null, spec=null, binHz=1, listening=false, stream=null, timer=null, wake=null;
+let levels=new Float32Array(128), raw=new Float32Array(128), seen=new Uint8Array(128), heard=new Set(), firstHit=0, lockUntil=0;
+const HIST=15; const hist=Array.from({length:128},()=>new Float32Array(HIST).fill(-200)); let hpos=0;
+function holdOff(ms){lockUntil=performance.now()+ms;seen.fill(0)}
+function ensureCtx(){if(!actx)actx=new (window.AudioContext||window.webkitAudioContext)();if(actx.state==='suspended')actx.resume();return actx}
+async function startMic(){
+  if(!navigator.mediaDevices?.getUserMedia){alert('This browser cannot use the microphone here. Open the page over https in Chrome or Safari.');return}
+  try{
+    ensureCtx();
+    stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+  }catch(e){alert('Microphone was blocked. Allow the microphone for this page in your browser settings, then try again.');return}
+  const src=actx.createMediaStreamSource(stream);
+  analyser=actx.createAnalyser(); analyser.fftSize=8192; analyser.smoothingTimeConstant=0;
+  src.connect(analyser);
+  spec=new Float32Array(analyser.frequencyBinCount); binHz=actx.sampleRate/analyser.fftSize;
+  listening=true; holdOff(400); timer=setInterval(listen,20);
+  try{wake=await navigator.wakeLock?.request('screen')}catch{}
+  $('micBtn').textContent='Listening';$('micBtn').classList.add('on'); refresh();
+}
+function stopMic(){
+  clearInterval(timer); stream?.getTracks().forEach(t=>t.stop()); stream=null; listening=false; heard=new Set();
+  wake?.release?.(); wake=null;
+  $('micBtn').textContent='Start listening';$('micBtn').classList.remove('on'); refresh();
+}
+function listen(){
+  analyser.getFloatFrequencyData(spec);
+  // background noise level: median of the useful range
+  const a=Math.floor(25/binHz), b=Math.min(spec.length-2,Math.floor(4500/binHz)), tmp=Array.from(spec.subarray(a,b)).sort((x,y)=>x-y);
+  const floor=tmp[tmp.length>>1];
+  const margin=34-settings.sens*0.26;          // how far above the noise a note must be (dB)
+  const rise=7-settings.sens*0.03;             // how sharply it must jump to count as a new strike
+  // Each real spectral peak is credited to the one key it is closest to (no spill-over onto neighbours).
+  levels.fill(floor);
+  for(let i=a+1;i<b;i++){
+    const c=spec[i]; if(c<=spec[i-1]||c<spec[i+1]||c<floor+6)continue;
+    const l=spec[i-1],r=spec[i+1],d=l-2*c+r, off=d?0.5*(l-r)/d:0;
+    const m=69+12*Math.log2((i+off)*binHz/440), n=Math.round(m);
+    if(Math.abs(m-n)<0.42&&n>=21&&n<=108&&c>levels[n])levels[n]=c;
+  }
+  // low notes have weak fundamentals on a real piano: also accept their 2nd harmonic
+  raw.set(levels);
+  for(let n=21;n<=52;n++)levels[n]=Math.max(levels[n],levels[n+12]-4);
+  const now=performance.now(), locked=now<lockUntil;
+  // what the phone hears: loud local peaks
+  const h=[];for(let n=22;n<108;n++){const v=levels[n];if(v>floor+margin&&v>=levels[n-1]&&v>=levels[n+1])h.push(n)}
+  h.sort((x,y)=>levels[y]-levels[x]); heard=new Set(h.slice(0,6));
+  if(!finished&&!locked){
+    if(done.size&&now-firstHit>2500)done.clear();
+    let top=-200; for(let n=21;n<=108;n++)top=Math.max(top,levels[n]);
+    const want=song.steps[step].notes;
+    const hmin=n=>{let mn=Infinity;for(const x of hist[n])mn=Math.min(mn,x);return mn};
+    const struck=n=>levels[n]-hmin(n)>rise;
+    for(const n of want){
+      if(done.has(n))continue;
+      const v=levels[n];
+      let ok=v>=floor+margin&&v>=top-30&&struck(n);   // loud enough, not a faint ghost, freshly played
+      // the octave below was just struck (and isn't wanted): this is probably its overtone, not this key
+      if(ok&&n-12>=21&&!want.includes(n-12)&&raw[n-12]>floor+margin&&raw[n-12]-hmin(n-12)>rise)ok=false;
+      seen[n]=ok?seen[n]+1:0;
+      if(seen[n]>=2)markPlayed(n);                   // must hold for two readings in a row
+      if(finished)break;
+    }
+  }
+  if(locked){for(let n=21;n<=108;n++)hist[n].fill(Math.max(levels[n],hist[n][0]))} // after a step, ignore notes still ringing
+  else{for(let n=21;n<=108;n++)hist[n][hpos]=levels[n];hpos=(hpos+1)%HIST}
+}
+
+/* ---------- little synth (hear the next keys, tap sounds) ---------- */
+function playNotes(notes,dur=0.7){
+  const c=ensureCtx(), t=c.currentTime;
+  for(const n of notes){
+    const o=c.createOscillator(), o2=c.createOscillator(), v=c.createGain();
+    o.type='triangle'; o.frequency.value=hz(n); o2.type='sine'; o2.frequency.value=hz(n)*2;
+    v.gain.setValueAtTime(0,t); v.gain.linearRampToValueAtTime(0.22/Math.sqrt(notes.length),t+0.01);
+    v.gain.exponentialRampToValueAtTime(0.001,t+dur);
+    o.connect(v);o2.connect(v);v.connect(c.destination);o.start(t);o2.start(t);o.stop(t+dur);o2.stop(t+dur);
+  }
+  if(listening)holdOff(dur*1000+250); // don't let the phone hear itself
+}
+
+/* ---------- touch the on-screen keys ---------- */
+const pressed=new Set();
+function keyAt(x,y){
+  if(y<rollH)return null;
+  for(let n=lo;n<=hi;n++){const k=keys[n];if(k.black&&x>=k.x&&x<=k.x+k.w&&y<=rollH+kbH*0.6)return n}
+  for(let n=lo;n<=hi;n++){const k=keys[n];if(!k.black&&x>=k.x&&x<k.x+k.w)return n}
+  return null;
+}
+cv.addEventListener('pointerdown',e=>{
+  const r=cv.getBoundingClientRect(), n=keyAt(e.clientX-r.left,e.clientY-r.top); if(n==null)return;
+  pressed.add(n); setTimeout(()=>pressed.delete(n),180);
+  if(settings.tapSound)playNotes([n],0.5);
+  markPlayed(n);
+});
+
+/* ---------- dialogs ---------- */
+function renderSongs(){
+  const L=$('songList'); L.innerHTML='';
+  for(const s of allSongs()){
+    const row=document.createElement('div'); row.className='song'+(s.id===song.id?' cur':'');
+    const t=document.createElement('span'); t.textContent=s.name+'  ·  '+s.steps.length+' steps';
+    t.onclick=()=>{pickSong(s.id);$('songDlg').close()};
+    row.append(t);
+    if(!s.builtin){const d=document.createElement('button');d.className='del';d.textContent='Remove';
+      d.onclick=()=>{if(!confirm('Remove "'+s.name+'" from this phone?'))return;
+        mySongs=mySongs.filter(x=>x.id!==s.id);save('pa.songs',mySongs);if(song.id===s.id)pickSong(BUILTIN[0].id);renderSongs()};
+      row.append(d)}
+    L.append(row);
+  }
+}
+$('midiIn').addEventListener('change',async e=>{
+  const f=e.target.files[0]; if(!f)return; e.target.value='';
+  let midi; try{midi=readMidi(await f.arrayBuffer())}catch(err){alert(err.message);return}
+  const T=$('tracks'); T.innerHTML='';
+  const h=document.createElement('h3');h.textContent='Which parts do you want to play?';T.append(h);
+  const boxes=midi.tracks.map((t,i)=>{
+    let mn=127,mx=0;t.notes.forEach(n=>{mn=Math.min(mn,n.note);mx=Math.max(mx,n.note)});
+    const l=document.createElement('label');l.className='chk';
+    l.innerHTML=`<input type="checkbox" checked> <span></span>`;
+    l.querySelector('span').textContent=`${t.name} — ${t.notes.length} notes, ${nameOf(mn)} to ${nameOf(mx)}`;
+    T.append(l); return l.querySelector('input');
+  });
+  const top=document.createElement('label');top.className='chk';
+  top.innerHTML='<input type="checkbox"> <span>Melody only (just the top note of each chord, easier)</span>';T.append(top);
+  const nr=document.createElement('div');nr.className='row';
+  const name=document.createElement('input');name.type='text';name.value=f.name.replace(/\.midi?$/i,'').replace(/[_-]+/g,' ');
+  nr.append(name);T.append(nr);
+  const add=document.createElement('button');add.className='primary';add.textContent='Add this song';
+  add.onclick=()=>{
+    const picked=boxes.map((b,i)=>b.checked?i:-1).filter(i=>i>=0);
+    if(!picked.length){alert('Pick at least one part.');return}
+    const steps=buildSteps(midi,picked,top.querySelector('input').checked);
+    const s={id:'u'+Date.now(),name:name.value.trim()||'My song',steps};
+    mySongs.unshift(s); save('pa.songs',mySongs); T.innerHTML=''; pickSong(s.id); $('songDlg').close();
+  };
+  const end=document.createElement('div');end.className='end';end.append(add);T.append(end);
+  add.scrollIntoView({behavior:'smooth',block:'nearest'});
+});
+$('songBtn').onclick=()=>{renderSongs();$('songDlg').showModal()};
+$('songClose').onclick=()=>$('songDlg').close();
+$('setBtn').onclick=()=>{$('sens').value=settings.sens;$('showHeard').checked=settings.showHeard;$('tapSound').checked=settings.tapSound;$('setDlg').showModal()};
+$('setClose').onclick=()=>$('setDlg').close();
+$('sens').oninput=e=>{settings.sens=+e.target.value;save('pa.settings',settings)};
+$('showHeard').onchange=e=>{settings.showHeard=e.target.checked;save('pa.settings',settings)};
+$('tapSound').onchange=e=>{settings.tapSound=e.target.checked;save('pa.settings',settings)};
+$('micBtn').onclick=()=>listening?stopMic():startMic();
+$('restartBtn').onclick=()=>{goto(0);viewPos=null};
+$('backBtn').onclick=()=>goto(step-1);
+$('skipBtn').onclick=()=>{finished?null:advance()};
+$('hearBtn').onclick=()=>{if(!finished)playNotes(song.steps[step].notes,0.9)};
+document.addEventListener('visibilitychange',async()=>{if(listening&&document.visibilityState==='visible'){try{wake=await navigator.wakeLock?.request('screen')}catch{}}});
+window.addEventListener('resize',resize);
+
+/* ---------- start ---------- */
+resize();
+const last=load('pa.last',null);
+pickSong(last?.id||BUILTIN[0].id,last?.step||0);
+loop();
+</script>
+</body>
+</html>
