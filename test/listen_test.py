@@ -45,6 +45,20 @@ await move('E2 played over the rumble','E2');
 await move('A2+E3 over the rumble','A2+E3');
 await hold('C4+E4 when C3+E4 wanted (octave echo)','C4+E4');
 rs.stop(); hum.stop();
+// --- noisy room with the phone's auto-volume pumping up and down: nothing may play itself ---
+song={id:'t2',name:'t2',steps:parseText('C4 E4 G4 A3 F2 C5+E5 D3 B4 G2 E5')}; computeKeys(); goto(0);
+const pb=actx.createBuffer(1,actx.sampleRate*3,actx.sampleRate); const pd=pb.getChannelData(0); let b0_=0,b1_=0,b2_=0;
+for(let i=0;i<pd.length;i++){const w=Math.random()*2-1; b0_=0.997*b0_+w*0.029591; b1_=0.985*b1_+w*0.032534; b2_=0.95*b2_+w*0.048056; pd[i]=(b0_+b1_+b2_+w*0.1848)*0.05}  // pink noise
+const ps=actx.createBufferSource(); ps.buffer=pb; ps.loop=true; const pg2=actx.createGain(); pg2.gain.value=1;
+const lfo=actx.createOscillator(); lfo.frequency.value=0.7; const lg=actx.createGain(); lg.gain.value=0.8; lfo.connect(lg); lg.connect(pg2.gain);
+ps.connect(pg2); pg2.connect(analyser); ps.start(); lfo.start();
+// plus a few random little bursts (voices / clatter): short noise blips
+const t0=actx.currentTime; for(let k=0;k<6;k++){const bs=actx.createBufferSource(); bs.buffer=pb; const bg=actx.createGain(); bg.gain.value=0; const at=t0+1+k*1.1;
+  bg.gain.setValueAtTime(0,at); bg.gain.linearRampToValueAtTime(1.5,at+0.01); bg.gain.exponentialRampToValueAtTime(0.001,at+0.3); bs.connect(bg); bg.connect(analyser); bs.start(at,Math.random()); bs.stop(at+0.4)}
+await sleep(500); const s0=step; await sleep(8000);
+res.push((step===s0?'ok   ':'FAIL ')+'noisy pumping room for 8 s: nothing plays itself ('+s0+'->'+step+')'); if(step!==s0)fails++;
+await move('C4 played in the noisy room','C4'); await move('E4 played in the noisy room','E4');
+ps.stop(); lfo.stop();
 return {fails,res};
 }"""
 with sync_playwright() as p:
