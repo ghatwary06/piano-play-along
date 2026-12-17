@@ -32,6 +32,19 @@ for(let round=0;round<2;round++){
  await move('low A3 C4 E4','A3+C4+E4');
  await move('low F3 A3 C4','F3+A3+C4');
 }
+// --- low rumble (fridge/fan/phone-mic noise): left-hand notes must not play themselves ---
+const rb=actx.createBuffer(1,actx.sampleRate*4,actx.sampleRate); const rd=rb.getChannelData(0); let last=0;
+for(let i=0;i<rd.length;i++){last=(last+0.02*(Math.random()*2-1))/1.02; rd[i]=last*0.1}   // brown noise, loud in the bass (~20 dB under the notes)
+const rs=actx.createBufferSource(); rs.buffer=rb; rs.loop=true; const hum=actx.createOscillator(); hum.frequency.value=100; const hg=actx.createGain(); hg.gain.value=0.02;
+hum.connect(hg); hg.connect(analyser); rs.connect(analyser); hum.start(); rs.start(); await sleep(2500);
+song={id:'t',name:'t',steps:parseText('G2 C3 E2 A2+E3 C3+E4 G2')}; computeKeys(); goto(0); await sleep(500);
+const b0=step; await sleep(4000); res.push((step===b0?'ok   ':'FAIL ')+'rumble + 100 Hz hum for 4 s: nothing plays itself'); if(step!==b0)fails++;
+await move('G2 played over the rumble','G2');
+await move('C3 played over the rumble','C3');
+await move('E2 played over the rumble','E2');
+await move('A2+E3 over the rumble','A2+E3');
+await hold('C4+E4 when C3+E4 wanted (octave echo)','C4+E4');
+rs.stop(); hum.stop();
 return {fails,res};
 }"""
 with sync_playwright() as p:

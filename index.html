@@ -305,10 +305,11 @@ function markPlayed(n){
 }
 
 /* ---------- listening ---------- */
-let wave=null, quietSince=0, micDeaf=false;
+let wave=null, quietSince=0, micDeaf=false, local=new Float32Array(128);
 let actx=null, analyser=null, spec=null, binHz=1, listening=false, stream=null, timer=null, wake=null;
 let levels=new Float32Array(128), raw=new Float32Array(128), seen=new Uint8Array(128), heard=new Set(), firstHit=0, lockUntil=0;
 const HIST=15; const hist=Array.from({length:128},()=>new Float32Array(HIST).fill(-200)); let hpos=0;
+const histF=Array.from({length:53},()=>new Float32Array(HIST).fill(-200)), fb=new Float32Array(53).fill(-200);
 function holdOff(ms){lockUntil=performance.now()+ms;seen.fill(0)}
 function ensureCtx(){if(!actx)actx=new (window.AudioContext||window.webkitAudioContext)();if(actx.state==='suspended')actx.resume();return actx}
 async function startMic(){
@@ -359,34 +360,52 @@ function listen(){
     const m=69+12*Math.log2((i+off)*binHz/440), n=Math.round(m);
     if(Math.abs(m-n)<0.42&&n>=21&&n<=108&&c>levels[n])levels[n]=c;
   }
-  // low notes have weak fundamentals on a real piano: also accept their 2nd harmonic
+  // each key's own background noise: the median of the spectrum within half an octave of it.
+  // Rumble and hum are much louder in the bass than the treble, so one noise level for everything isn't enough.
+  for(let n=21;n<=108;n+=3){
+    const f=hz(n+1), i0=Math.max(1,Math.floor(f/1.414/binHz)), i1=Math.min(spec.length-1,Math.ceil(f*1.414/binHz));
+    const arr=spec.slice(i0,i1+1).sort(), md=arr[arr.length>>1];
+    for(let k=n;k<n+3&&k<=108;k++)local[k]=md;
+  }
+  const noise=n=>Math.max(floor,local[n]);
+  // low notes have weak fundamentals on a real piano: also accept them from their overtones, but only when
+  // both the 2nd and 3rd overtones are there (a right-hand note an octave up only has the 2nd).
+  // Overtones are judged against the noise where they are, then moved to this key's scale.
   raw.set(levels);
-  for(let n=21;n<=52;n++)levels[n]=Math.max(levels[n],levels[n+12]-4);
+  for(let n=21;n<=52;n++){
+    const s2=raw[n+12]-noise(n+12), s3=raw[n+19]-noise(n+19)+6;
+    fb[n]=noise(n)+Math.min(s2,s3)-4; levels[n]=Math.max(raw[n],fb[n]);
+  }
+  const thr=n=>noise(n)+margin;
   const locked=now<lockUntil;
   // what the phone hears: loud local peaks
-  const h=[];for(let n=22;n<108;n++){const v=levels[n];if(v>floor+margin&&v>=levels[n-1]&&v>=levels[n+1])h.push(n)}
+  const h=[];for(let n=22;n<108;n++){const v=levels[n];if(v>thr(n)&&v>=levels[n-1]&&v>=levels[n+1])h.push(n)}
   h.sort((x,y)=>levels[y]-levels[x]); heard=new Set(h.slice(0,6));
   // let go too early? the sliding tile dims
-  if(hold&&!hold.off&&now-hold.start>250&&!song.steps[hold.i].notes.some(n=>levels[n]>floor+margin-12))hold.off=true;
+  if(hold&&!hold.off&&now-hold.start>250&&!song.steps[hold.i].notes.some(n=>levels[n]>thr(n)-12))hold.off=true;
   if(!finished&&!locked){
     if(done.size&&now-firstHit>2500)done.clear();
     let top=-200; for(let n=21;n<=108;n++)top=Math.max(top,levels[n]);
     const want=song.steps[step].notes;
-    const hmin=n=>{let mn=Infinity;for(const x of hist[n])mn=Math.min(mn,x);return mn};
-    const struck=n=>levels[n]-hmin(n)>rise;
+    // typical recent level (median), so a reading that drops out for a moment can't fake a new strike
+    const med=a=>{const t=Float32Array.from(a).sort();return t[t.length>>1]};
+    const hmin=n=>med(hist[n]);
+    const fmin=n=>med(histF[n]);
+    // a strike shows as a jump in the key itself, or (low keys) in its overtones, e.g. when a hum sits on the key
+    const struck=n=>levels[n]-hmin(n)>rise||(n<=52&&fb[n]>=thr(n)&&fb[n]-fmin(n)>rise);
     for(const n of want){
       if(done.has(n))continue;
       const v=levels[n];
-      let ok=v>=floor+margin&&v>=top-30&&struck(n);   // loud enough, not a faint ghost, freshly played
+      let ok=v>=thr(n)&&v>=top-30&&struck(n);   // loud enough, not a faint ghost, freshly played
       // the octave below was just struck (and isn't wanted): this is probably its overtone, not this key
-      if(ok&&n-12>=21&&!want.includes(n-12)&&raw[n-12]>floor+margin&&raw[n-12]-hmin(n-12)>rise)ok=false;
+      if(ok&&n-12>=21&&!want.includes(n-12)&&raw[n-12]>thr(n-12)&&raw[n-12]-hmin(n-12)>rise)ok=false;
       seen[n]=ok?seen[n]+1:0;
       if(seen[n]>=2)markPlayed(n);                   // must hold for two readings in a row
       if(finished)break;
     }
   }
-  if(locked){for(let n=21;n<=108;n++)hist[n].fill(Math.max(levels[n],hist[n][0]))} // after a step, ignore notes still ringing
-  else{for(let n=21;n<=108;n++)hist[n][hpos]=levels[n];hpos=(hpos+1)%HIST}
+  if(locked){for(let n=21;n<=108;n++)hist[n].fill(Math.max(levels[n],hist[n][0]));for(let n=21;n<=52;n++)histF[n].fill(Math.max(fb[n],histF[n][0]))} // after a step, ignore notes still ringing
+  else{for(let n=21;n<=108;n++)hist[n][hpos]=levels[n];for(let n=21;n<=52;n++)histF[n][hpos]=fb[n];hpos=(hpos+1)%HIST}
 }
 
 /* ---------- little synth (hear the next keys, tap sounds) ---------- */
