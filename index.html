@@ -86,6 +86,8 @@
   <h2>Settings</h2>
   <div class="row"><span style="width:110px">Sensitivity</span><input id="sens" type="range" min="0" max="100"></div>
   <p class="note">Raise it if your notes aren't picked up. Lower it if the page moves on by itself.</p>
+  <div class="row"><span style="width:110px">Hold speed</span><input id="bpm" type="range" min="40" max="160" step="2"><span id="bpmTxt" style="width:72px;text-align:right"></span></div>
+  <p class="note">How fast a played chord slides into the keys. Slower = hold longer. It dims if you let go too early.</p>
   <label class="chk"><input id="showHeard" type="checkbox"> Show what the phone hears (blue dots)</label>
   <label class="chk"><input id="tapSound" type="checkbox"> Play a sound when I tap the screen keys</label>
   <div class="end"><button id="setClose">Done</button></div>
@@ -174,7 +176,7 @@ const load=(k,d)=>{try{const v=JSON.parse(localStorage.getItem(k));return v??d}c
 const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){alert('Could not save: '+e.message)}};
 let mySongs=load('pa.songs',[]);
 const allSongs=()=>[...mySongs,...BUILTIN];
-const settings=Object.assign({sens:55,showHeard:true,tapSound:true},load('pa.settings',{}));
+const settings=Object.assign({sens:55,bpm:72,showHeard:true,tapSound:true},load('pa.settings',{}));
 let song=null, step=0, done=new Set(), finished=false;
 function pickSong(id,startAt=0){
   song=allSongs().find(s=>s.id===id)||BUILTIN[0];
@@ -186,6 +188,8 @@ const persist=()=>save('pa.last',{id:song.id,step});
 /* ---------- canvas ---------- */
 const cv=document.getElementById('cv'), g=cv.getContext('2d');
 let W=0,H=0,kbH=0,rollH=0,keys={},lo=48,hi=84,vis=[],cum=[],viewPos=null,flash=0;
+// hold: after a step is played its tiles slide down into the keys over the note's length
+let hold=null; const calm=matchMedia('(prefers-reduced-motion: reduce)');
 function computeKeys(){
   let mn=127,mx=0; for(const s of song.steps)for(const n of s.notes){mn=Math.min(mn,n);mx=Math.max(mx,n)}
   if(mn>mx){mn=60;mx=72}
@@ -221,19 +225,22 @@ function draw(){
   g.fillStyle='#1d2027';
   for(let n=lo;n<=hi;n++)if(n%12===0)g.fillRect(keys[n].x,0,1,rollH);
   // scroll toward the current step
-  const target=cum[step]; if(viewPos===null)viewPos=target;
-  viewPos+=(target-viewPos)*0.18; if(Math.abs(target-viewPos)<0.3)viewPos=target;
+  const now=performance.now(); let hp=0;
+  if(hold){hp=Math.min(1,(now-hold.start)/hold.dur); if(hp>=1)hold=null}
+  const target=hold?cum[hold.i]+vis[hold.i]*hp:cum[step]; if(viewPos===null)viewPos=target;
+  if(hold&&Math.abs(target-viewPos)<40)viewPos=target;   // follow the clock 1:1 while holding
+  else{viewPos+=(target-viewPos)*0.18; if(Math.abs(target-viewPos)<0.3)viewPos=target}
   g.save(); g.beginPath(); g.rect(0,0,W,rollH); g.clip();
   const base=rollH-6;
   for(let i=Math.max(0,step-3);i<song.steps.length;i++){
     const yb=base-(cum[i]-viewPos), yt=yb-vis[i]+4;
     if(yb<0)break;
-    const cur=i===step&&!finished, past=i<step;
+    const cur=i===step&&!finished, held=hold&&i===hold.i, past=i<step&&!held;
     for(const n of song.steps[i].notes){
       const k=keys[n]; if(!k)continue;
       const inset=k.black?1:2;
-      g.fillStyle=past?'#2a2d35':cur?(done.has(n)?'#5fd38a':'#f2b84b'):(k.black?'#5b6273':'#7b8395');
-      g.globalAlpha=cur?1:past?0.5:Math.max(0.35,1-(i-step)*0.06);
+      g.fillStyle=held?(hold.off?'#3d6b50':'#5fd38a'):past?'#2a2d35':cur?(done.has(n)?'#5fd38a':'#f2b84b'):(k.black?'#5b6273':'#7b8395');
+      g.globalAlpha=cur||held?1:past?0.5:Math.max(0.35,1-(i-step)*0.06);
       rr(k.x+inset,yt,k.w-inset*2,yb-yt,6); g.fill();
       if(cur&&k.w>=20){g.globalAlpha=1;g.fillStyle='#1a1405';g.font='600 '+Math.min(13,k.w*0.42)+'px system-ui';
         g.textAlign='center';g.fillText(nameOf(n).replace(/-?\d+$/,''),k.x+k.w/2,yb-8)}
@@ -246,18 +253,21 @@ function draw(){
   // keyboard
   const want=finished?[]:song.steps[step].notes, ky=rollH;
   const heardSet=settings.showHeard?heard:new Set();
+  const holdNotes=hold?song.steps[hold.i].notes.filter(n=>!want.includes(n)):[];
+  const holdBar=(n,k,h)=>{if(!holdNotes.includes(n))return;
+    g.fillStyle=hold.off?'#3d6b50':'#5fd38a'; const left=(1-hp)*h; rr(k.x+(k.black?1:2),ky+1,k.w-(k.black?2:4),Math.max(left,0),4); g.fill()};
   const paint=(n,k)=>{
     if(want.includes(n))return done.has(n)?'#5fd38a':'#f2b84b';
     if(pressed.has(n))return k.black?'#3b6ea8':'#a9cff7';
     return k.black?'#1b1c20':'#ecebe6';
   };
   for(let n=lo;n<=hi;n++){const k=keys[n];if(k.black)continue;
-    g.fillStyle=paint(n,k); rr(k.x+1,ky+1,k.w-2,kbH-3,5); g.fill();
+    g.fillStyle=paint(n,k); rr(k.x+1,ky+1,k.w-2,kbH-3,5); g.fill(); holdBar(n,k,kbH-3);
     if(n%12===0&&k.w>=18){g.fillStyle=want.includes(n)?'#1a1405':'#8d919b';g.font='11px system-ui';g.textAlign='center';g.fillText(nameOf(n),k.x+k.w/2,ky+kbH-10)}
     if(heardSet.has(n)){g.fillStyle='#6fb4ff';g.beginPath();g.arc(k.x+k.w/2,ky+kbH-28,Math.min(6,k.w/4),0,7);g.fill()}
   }
   for(let n=lo;n<=hi;n++){const k=keys[n];if(!k.black)continue;
-    g.fillStyle=paint(n,k); rr(k.x,ky,k.w,kbH*0.6,4); g.fill();
+    g.fillStyle=paint(n,k); rr(k.x,ky,k.w,kbH*0.6,4); g.fill(); holdBar(n,k,kbH*0.6-1);
     if(heardSet.has(n)){g.fillStyle='#6fb4ff';g.beginPath();g.arc(k.x+k.w/2,ky+kbH*0.6-12,Math.min(5,k.w/4),0,7);g.fill()}
   }
 }
@@ -277,10 +287,11 @@ function refresh(){
 function advance(){
   if(finished)return;
   done.clear(); flash=0.9;
+  hold=calm.matches?null:{i:step,start:performance.now(),dur:song.steps[step].beats*60000/settings.bpm,off:false};
   if(step>=song.steps.length-1){finished=true}else step++;
   holdOff(240); persist(); refresh();
 }
-function goto(i){step=Math.max(0,Math.min(i,song.steps.length-1));finished=false;done.clear();holdOff(200);persist();refresh()}
+function goto(i){hold=null;step=Math.max(0,Math.min(i,song.steps.length-1));finished=false;done.clear();holdOff(200);persist();refresh()}
 function markPlayed(n){
   if(finished)return;
   const want=song.steps[step].notes; if(!want.includes(n))return;
@@ -320,6 +331,7 @@ function listen(){
   const floor=tmp[tmp.length>>1];
   const margin=34-settings.sens*0.26;          // how far above the noise a note must be (dB)
   const rise=7-settings.sens*0.03;             // how sharply it must jump to count as a new strike
+  const now=performance.now();
   // Each real spectral peak is credited to the one key it is closest to (no spill-over onto neighbours).
   levels.fill(floor);
   for(let i=a+1;i<b;i++){
@@ -331,10 +343,12 @@ function listen(){
   // low notes have weak fundamentals on a real piano: also accept their 2nd harmonic
   raw.set(levels);
   for(let n=21;n<=52;n++)levels[n]=Math.max(levels[n],levels[n+12]-4);
-  const now=performance.now(), locked=now<lockUntil;
+  const locked=now<lockUntil;
   // what the phone hears: loud local peaks
   const h=[];for(let n=22;n<108;n++){const v=levels[n];if(v>floor+margin&&v>=levels[n-1]&&v>=levels[n+1])h.push(n)}
   h.sort((x,y)=>levels[y]-levels[x]); heard=new Set(h.slice(0,6));
+  // let go too early? the sliding tile dims
+  if(hold&&!hold.off&&now-hold.start>250&&!song.steps[hold.i].notes.some(n=>levels[n]>floor+margin-12))hold.off=true;
   if(!finished&&!locked){
     if(done.size&&now-firstHit>2500)done.clear();
     let top=-200; for(let n=21;n<=108;n++)top=Math.max(top,levels[n]);
@@ -429,8 +443,9 @@ $('midiIn').addEventListener('change',async e=>{
 });
 $('songBtn').onclick=()=>{renderSongs();$('songDlg').showModal()};
 $('songClose').onclick=()=>$('songDlg').close();
-$('setBtn').onclick=()=>{$('sens').value=settings.sens;$('showHeard').checked=settings.showHeard;$('tapSound').checked=settings.tapSound;$('setDlg').showModal()};
+$('setBtn').onclick=()=>{$('sens').value=settings.sens;$('bpm').value=settings.bpm;$('bpmTxt').textContent=settings.bpm+' bpm';$('showHeard').checked=settings.showHeard;$('tapSound').checked=settings.tapSound;$('setDlg').showModal()};
 $('setClose').onclick=()=>$('setDlg').close();
+$('bpm').oninput=e=>{settings.bpm=+e.target.value;$('bpmTxt').textContent=settings.bpm+' bpm';save('pa.settings',settings)};
 $('sens').oninput=e=>{settings.sens=+e.target.value;save('pa.settings',settings)};
 $('showHeard').onchange=e=>{settings.showHeard=e.target.checked;save('pa.settings',settings)};
 $('tapSound').onchange=e=>{settings.tapSound=e.target.checked;save('pa.settings',settings)};
