@@ -24,6 +24,8 @@
   #songBtn{flex:1 1 160px;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
   .ctrls{display:flex;gap:6px}
   .ctrls button{min-width:44px;padding:0 10px}
+  #meter{height:4px;margin:0 14px 8px;background:var(--line);border-radius:2px;overflow:hidden}
+  #meterFill{height:100%;width:0;background:var(--blue);transition:width .08s linear}
   #status{display:flex;justify-content:space-between;align-items:baseline;gap:10px;padding:0 14px 6px}
   #next{font-size:22px;font-weight:650;letter-spacing:.01em}
   #next small{font-size:13px;color:var(--dim);font-weight:500;margin-right:6px}
@@ -66,6 +68,7 @@
   </div>
   <button id="micBtn" class="primary">Start listening</button>
 </header>
+<div id="meter" title="Mic level"><div id="meterFill"></div></div>
 <div id="status"><div id="next"></div><div id="count"></div></div>
 <main id="stage">
   <canvas id="cv"></canvas>
@@ -283,6 +286,7 @@ function refresh(){
   const m=$('msg');
   if(finished)m.innerHTML='<b>Song finished</b>Tap ↺ to play it again.';
   else if(!listening)m.innerHTML='<b>Ready</b>Tap <i>Start listening</i>, then play the lit keys on your piano. The song waits for you.';
+  else if(micDeaf)m.innerHTML='<b>No sound from the mic</b>The bar under the buttons isn\'t moving. Check that this browser has the microphone allowed (in your phone\'s settings too), close other apps using the mic, then tap Listening twice to restart.';
   else m.innerHTML='';
 }
 function advance(){
@@ -301,6 +305,7 @@ function markPlayed(n){
 }
 
 /* ---------- listening ---------- */
+let wave=null, quietSince=0, micDeaf=false;
 let actx=null, analyser=null, spec=null, binHz=1, listening=false, stream=null, timer=null, wake=null;
 let levels=new Float32Array(128), raw=new Float32Array(128), seen=new Uint8Array(128), heard=new Set(), firstHit=0, lockUntil=0;
 const HIST=15; const hist=Array.from({length:128},()=>new Float32Array(HIST).fill(-200)); let hpos=0;
@@ -312,21 +317,34 @@ async function startMic(){
     ensureCtx();
     stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
   }catch(e){alert('Microphone was blocked. Allow the microphone for this page in your browser settings, then try again.');return}
+  try{await actx.resume()}catch{}               // some phones pause the sound engine while the mic prompt is up
   const src=actx.createMediaStreamSource(stream);
   analyser=actx.createAnalyser(); analyser.fftSize=8192; analyser.smoothingTimeConstant=0;
   src.connect(analyser);
+  // Safari only runs nodes that lead to the speakers: route through a silent gain so the listener actually runs
+  const mute=actx.createGain(); mute.gain.value=0; analyser.connect(mute); mute.connect(actx.destination);
   spec=new Float32Array(analyser.frequencyBinCount); binHz=actx.sampleRate/analyser.fftSize;
+  wave=new Float32Array(analyser.fftSize); quietSince=performance.now();
   listening=true; holdOff(400); timer=setInterval(listen,20);
   try{wake=await navigator.wakeLock?.request('screen')}catch{}
   $('micBtn').textContent='Listening';$('micBtn').classList.add('on'); refresh();
 }
 function stopMic(){
-  clearInterval(timer); stream?.getTracks().forEach(t=>t.stop()); stream=null; listening=false; heard=new Set();
+  clearInterval(timer); $('meterFill').style.width='0'; micDeaf=false; stream?.getTracks().forEach(t=>t.stop()); stream=null; listening=false; heard=new Set();
   wake?.release?.(); wake=null;
   $('micBtn').textContent='Start listening';$('micBtn').classList.remove('on'); refresh();
 }
 function listen(){
+  if(actx.state!=='running')actx.resume().catch(()=>{});
   analyser.getFloatFrequencyData(spec);
+  for(let i=0;i<spec.length;i++)if(!(spec[i]>-160))spec[i]=-160;   // silence comes back as -Infinity on some phones
+  // mic level bar: how loud the room is right now
+  analyser.getFloatTimeDomainData(wave); let sum=0; for(let i=0;i<wave.length;i+=4)sum+=wave[i]*wave[i];
+  const db=10*Math.log10(sum/(wave.length/4)+1e-12);
+  $('meterFill').style.width=Math.max(0,Math.min(100,(db+75)*1.6))+'%';
+  if(db>-70)quietSince=performance.now();
+  const deaf=performance.now()-quietSince>4000;
+  if(deaf!==micDeaf){micDeaf=deaf;refresh()}
   // background noise level: median of the useful range
   const a=Math.floor(25/binHz), b=Math.min(spec.length-2,Math.floor(4500/binHz)), tmp=Array.from(spec.subarray(a,b)).sort((x,y)=>x-y);
   const floor=tmp[tmp.length>>1];

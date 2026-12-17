@@ -8,6 +8,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 ensureCtx(); await actx.resume();
 analyser=actx.createAnalyser(); analyser.fftSize=8192; analyser.smoothingTimeConstant=0;
 spec=new Float32Array(analyser.frequencyBinCount); binHz=actx.sampleRate/analyser.fftSize;
+wave=new Float32Array(analyser.fftSize); quietSince=performance.now();
 const nb=actx.createBuffer(1,actx.sampleRate*2,actx.sampleRate); const chd=nb.getChannelData(0); for(let i=0;i<chd.length;i++)chd[i]=(Math.random()*2-1)*0.003;
 const ns=actx.createBufferSource(); ns.buffer=nb; ns.loop=true; ns.connect(analyser); ns.start();
 const strike=(notes,dur=1.5)=>{const t=actx.currentTime;for(const n of notes){for(let h=1;h<=6;h++){const o=actx.createOscillator(),v=actx.createGain();o.frequency.value=hz(n)*h*(1+0.0004*h*h);const amp=(n<48&&h===1?0.03:0.15/h);v.gain.setValueAtTime(0,t);v.gain.linearRampToValueAtTime(amp,t+0.005);v.gain.exponentialRampToValueAtTime(0.0005,t+dur);o.connect(v);v.connect(analyser);o.start(t);o.stop(t+dur)}}};
