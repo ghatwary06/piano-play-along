@@ -44,7 +44,7 @@
   .song .del{min-height:34px;padding:0 10px;color:var(--dim)}
   .song.cur span{color:var(--amber);font-weight:600}
   label.chk{display:flex;gap:10px;align-items:center;padding:6px 0}
-  input[type=checkbox]{width:20px;height:20px;accent-color:var(--amber)}
+  input[type=checkbox],input[type=radio]{width:20px;height:20px;accent-color:var(--amber)}
   input[type=range]{flex:1;accent-color:var(--amber)}
   input[type=text]{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px;flex:1}
   .note{color:var(--dim);font-size:13px}
@@ -150,8 +150,9 @@ function readMidi(buf){
   if(!tracks.length) throw new Error('No piano notes found in this file.');
   return {ppq,tracks};
 }
-function buildSteps(midi,picked,topOnly){
-  const all=[];picked.forEach(i=>all.push(...midi.tracks[i].notes));
+const SPLIT=60; // middle C: right hand plays C4 and up, left hand plays below
+function buildSteps(midi,picked,topOnly,hand='both'){
+  const all=[];picked.forEach(i=>all.push(...midi.tracks[i].notes.filter(n=>hand==='both'||(hand==='right'?n.note>=SPLIT:n.note<SPLIT))));
   all.sort((a,b)=>a.tick-b.tick);
   const tol=midi.ppq/12, steps=[];
   for(const n of all){
@@ -193,9 +194,9 @@ let hold=null; const calm=matchMedia('(prefers-reduced-motion: reduce)');
 function computeKeys(){
   let mn=127,mx=0; for(const s of song.steps)for(const n of s.notes){mn=Math.min(mn,n);mx=Math.max(mx,n)}
   if(mn>mx){mn=60;mx=72}
-  mn-=2; mx+=2;
-  while(mx-mn<24){mn--;mx++}
+  // start at the C at or below the lowest note, end at the B at or above the highest
   while(mn%12!==0)mn--; while(mx%12!==11)mx++;
+  if(mx-mn<23)mx+=12;                       // show at least two octaves
   lo=Math.max(21,mn); hi=Math.min(108,mx);
   let whites=0; for(let n=lo;n<=hi;n++)if(!isBlack(n))whites++;
   const kw=W/whites; keys={}; let wi=0;
@@ -425,17 +426,23 @@ $('midiIn').addEventListener('change',async e=>{
     l.querySelector('span').textContent=`${t.name} — ${t.notes.length} notes, ${nameOf(mn)} to ${nameOf(mx)}`;
     T.append(l); return l.querySelector('input');
   });
+  const hh=document.createElement('h3');hh.textContent='Which hand?';T.append(hh);
+  const hands=[['both','Both hands'],['right','Right hand only (middle C and up)'],['left','Left hand only (below middle C)']].map(([v,t],i)=>{
+    const l=document.createElement('label');l.className='chk';
+    l.innerHTML=`<input type="radio" name="hand" value="${v}"${i?'':' checked'}> <span>${t}</span>`;T.append(l);return l.querySelector('input')});
   const top=document.createElement('label');top.className='chk';
   top.innerHTML='<input type="checkbox"> <span>Melody only (just the top note of each chord, easier)</span>';T.append(top);
   const nr=document.createElement('div');nr.className='row';
-  const name=document.createElement('input');name.type='text';name.value=f.name.replace(/\.midi?$/i,'').replace(/[_-]+/g,' ');
+  const name=document.createElement('input');name.type='text';name.value=f.name.replace(/\.midi?$/i,'').replace(/[_-]+/g,' ').replace(/\s+/g,' ').trim();
   nr.append(name);T.append(nr);
   const add=document.createElement('button');add.className='primary';add.textContent='Add this song';
   add.onclick=()=>{
     const picked=boxes.map((b,i)=>b.checked?i:-1).filter(i=>i>=0);
     if(!picked.length){alert('Pick at least one part.');return}
-    const steps=buildSteps(midi,picked,top.querySelector('input').checked);
-    const s={id:'u'+Date.now(),name:name.value.trim()||'My song',steps};
+    const hand=hands.find(r=>r.checked).value;
+    const steps=buildSteps(midi,picked,top.querySelector('input').checked,hand);
+    if(!steps.length){alert('No notes for that hand in the parts you picked.');return}
+    const s={id:'u'+Date.now(),name:(name.value.trim()||'My song')+(hand==='both'?'':hand==='right'?' (right hand)':' (left hand)'),steps};
     mySongs.unshift(s); save('pa.songs',mySongs); T.innerHTML=''; pickSong(s.id); $('songDlg').close();
   };
   const end=document.createElement('div');end.className='end';end.append(add);T.append(end);
